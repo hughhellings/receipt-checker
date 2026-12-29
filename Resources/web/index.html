@@ -194,7 +194,7 @@ function render() {
   const problems = check.filter(needsLook).length;
   $("#nav").innerHTML = [
     ["check", "To check", problems || check.length, problems > 0],
-    ["library", "Library", lib.length, false],
+    ["library", "Verified", lib.length, false],
     ["statements", "Statements", S.statements.reduce((n, s) => n + s.left, 0) || "", S.statements.some(s => s.left)],
   ].map(([k, t, n, alert]) => `<a data-view="${k}" class="${view === k ? "on" : ""}">${t}
       <span class="n ${alert ? "alert" : ""}">${n || ""}</span></a>`).join("");
@@ -213,7 +213,7 @@ function renderCheck(list, problems) {
     $("#sub").textContent = S.statements.length ? "Drop in photos of your receipts." : "Start by dropping in your card statements, then photos of your receipts.";
   } else if (problems) {
     $("#h1").textContent = problems === 1 ? "1 receipt needs a look." : `${problems} receipts need a look.`;
-    $("#sub").textContent = "Everything else matched and is in the Library.";
+    $("#sub").textContent = "Everything else matched and is in Verified.";
   } else {
     $("#h1").textContent = "All good. Nothing to worry about.";
     $("#sub").textContent = waiting.length ? `${waiting.length} waiting for a newer statement.` : "Every receipt matched a charge. They're safe to throw away.";
@@ -221,7 +221,7 @@ function renderCheck(list, problems) {
   let html = "";
   if (look.length) html += `<div class="list">${look.map(receiptRow).join("")}</div>`;
   if (waiting.length) html += `<div class="section">Waiting for a newer statement</div><div class="list">${waiting.map(receiptRow).join("")}</div>`;
-  if (!list.length && S.receipts.length) html += `<div class="empty">Nothing to check. <a href="#" data-view="library">Open the Library →</a></div>`;
+  if (!list.length && S.receipts.length) html += `<div class="empty">Nothing to check. <a href="#" data-view="library">Open Verified →</a></div>`;
   $("#view").innerHTML = html;
 }
 
@@ -291,7 +291,7 @@ function detail(r) {
 
 // ---------------------------------------------------------------- Library
 function renderLibrary(lib) {
-  $("#h1").textContent = "Library";
+  $("#h1").textContent = "Verified";
   $("#sub").textContent = lib.length ? `${lib.length} verified receipt${lib.length === 1 ? "" : "s"}. The paper can go, the photos stay here.` : "Verified receipts will appear here.";
   const q = query.toLowerCase();
   const list = lib.filter(r => !q || [r.merchant, r.total != null ? Number(r.total).toFixed(2) : "", nice(r.date), r.tx && r.tx.bank]

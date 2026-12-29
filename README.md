@@ -8,7 +8,7 @@ A simple Mac app that checks your receipts against your bank statements, so you 
 
 Every receipt then shows as one of:
 
-- **Verified.** The charge on your statement matches the receipt. Throw the paper away. The photo is kept in the **Library**.
+- **Verified.** The charge on your statement matches the receipt. Throw the paper away. The photo is kept in **Verified**.
 - **Doesn't match.** You were charged a different amount from the receipt, for example £8.85 charged when the receipt says £6.85.
 - **Not found.** There's no matching charge. Maybe it was paid in cash or with another card.
 - **Waiting.** Your statements don't cover that date yet.
