@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Receipt Checker</title>
+<style>
+  :root {
+    --bg: #fcfcfc; --ink: #1c1c1c; --muted: rgba(28,28,28,.62); --faint: rgba(28,28,28,.38);
+    --line: rgba(28,28,28,.11); --hover: rgba(28,28,28,.035); --side: #f6f6f5;
+    --orange: #d9622b; --orange-bg: #fbeee7; --green: #2f7d4f; --green-bg: #eaf4ed;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 420 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+         -webkit-font-smoothing: antialiased; display: flex; }
+  button, input { font: inherit; color: inherit; }
+
+  /* sidebar */
+  aside { width: 232px; flex: none; background: var(--side); border-right: 1px solid var(--line);
+          display: flex; flex-direction: column; padding: 22px 12px 18px; height: 100vh; position: sticky; top: 0; }
+  .brand { display: flex; align-items: center; gap: 9px; font-size: 16px; padding: 0 10px 22px; }
+  .brand .mark { width: 22px; height: 22px; border-radius: 6px; background: var(--ink); color: #fff;
+                 display: grid; place-items: center; font-size: 12px; }
+  nav a { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-radius: 8px;
+          color: var(--ink); text-decoration: none; cursor: pointer; font-size: 15px; }
+  nav a:hover { background: var(--hover); }
+  nav a.on { background: rgba(28,28,28,.07); }
+  nav .n { color: var(--faint); font-size: 13px; font-variant-numeric: tabular-nums; }
+  nav .n.alert { color: #fff; background: var(--orange); border-radius: 999px; padding: 0 7px; font-weight: 600; }
+  .side-foot { margin-top: auto; padding: 0 10px; color: var(--faint); font-size: 13px; line-height: 1.45; }
+  .side-foot .ver { margin-top: 8px; }
+  .side-foot .textbtn { font-size: 13px; padding: 0; color: var(--faint); }
+  #update { display: none; align-items: center; justify-content: space-between; gap: 14px; background: var(--orange-bg);
+            border-radius: 12px; padding: 12px 16px; margin: 0 0 26px; }
+  #update .t { font-size: 15px; }
+  #update .s { color: var(--muted); font-size: 13px; }
+
+  /* main */
+  main { flex: 1; min-width: 0; padding: 56px 64px 100px; max-width: 900px; }
+  h1 { font-size: 22px; font-weight: 400; letter-spacing: -0.01em; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 15px; margin: 0 0 28px; }
+
+  #drop { border: 1px dashed rgba(28,28,28,.25); border-radius: 12px; padding: 18px 20px; display: flex;
+          align-items: center; justify-content: space-between; gap: 16px; transition: .15s; margin-bottom: 8px; }
+  #drop.over { border-color: var(--orange); background: var(--orange-bg); }
+  #drop .t { font-size: 15px; }
+  #drop .s { color: var(--muted); font-size: 13px; }
+  .pill { background: var(--ink); color: #fcfcfc; border: 0; border-radius: 999px; padding: 9px 20px; cursor: pointer;
+          font-size: 15px; white-space: nowrap; }
+  .pill:hover { background: #000; }
+  .pill.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+  .pill.ghost:hover { background: var(--hover); }
+  .pill.small { padding: 6px 14px; font-size: 14px; }
+  #progress { color: var(--muted); font-size: 13px; min-height: 20px; margin-bottom: 18px; }
+  .err { color: var(--orange); font-size: 14px; padding: 4px 0; }
+
+  .section { font-size: 13px; color: var(--muted); margin: 28px 0 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  .list { border-top: 1px solid var(--line); }
+  .section + .list { border-top: 0; }
+  .row { display: flex; align-items: center; gap: 14px; padding: 13px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .row:hover { background: var(--hover); }
+  .thumb { width: 34px; height: 44px; border-radius: 5px; object-fit: cover; background: #eee; flex: none; border: 1px solid var(--line); }
+  .main-col { flex: 1; min-width: 0; }
+  .title { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .amt { font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .tag.bad { color: var(--orange); background: var(--orange-bg); }
+  .tag.good { color: var(--green); background: var(--green-bg); }
+  .tag.plain { color: var(--muted); background: rgba(28,28,28,.06); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--orange); flex: none; }
+  .dot.off { background: transparent; }
+
+  /* expanded receipt */
+  .detail { border-bottom: 1px solid var(--line); padding: 6px 4px 22px; display: flex; gap: 24px; }
+  .detail img { width: 190px; max-height: 300px; object-fit: contain; border-radius: 8px; border: 1px solid var(--line);
+                background: #f3f3f3; cursor: zoom-in; flex: none; }
+  .detail .info { flex: 1; min-width: 0; }
+  .say { font-size: 17px; margin: 4px 0 4px; }
+  .say.bad { color: var(--orange); }
+  .say.good { color: var(--green); }
+  .explain { color: var(--muted); font-size: 14px; margin-bottom: 14px; }
+  .charge { font-size: 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 14px;
+            display: flex; justify-content: space-between; gap: 12px; }
+  .fields { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+  .fields label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 3px; }
+  .fields input { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: #fff; font-size: 15px; }
+  .fields input:focus { outline: none; border-color: var(--ink); }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .textbtn { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 14px; padding: 6px 4px; }
+  .textbtn:hover { color: var(--ink); text-decoration: underline; }
+  .pick { margin-top: 14px; border-top: 1px solid var(--line); }
+  .pick .p { display: flex; justify-content: space-between; gap: 12px; padding: 9px 4px; border-bottom: 1px solid var(--line);
+             cursor: pointer; font-size: 14px; }
+  .pick .p:hover { background: var(--hover); }
+
+  .search { width: 100%; border: 1px solid var(--line); border-radius: 999px; padding: 9px 16px; background: #fff;
+            font-size: 15px; margin-bottom: 4px; }
+  .search:focus { outline: none; border-color: var(--ink); }
+  .empty { color: var(--muted); padding: 34px 4px; border-bottom: 1px solid var(--line); }
+  .bankhead { display: flex; justify-content: space-between; align-items: baseline; margin: 30px 0 0;
+              padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  .bankhead b { font-weight: 500; font-size: 16px; }
+  .files { color: var(--muted); font-size: 13px; padding: 8px 4px 0; }
+  .files span { margin-right: 12px; }
+  details.help { margin-top: 44px; color: var(--muted); font-size: 14px; }
+  details.help summary { cursor: pointer; color: var(--ink); }
+  details.help li { margin: 6px 0; }
+
+  #zoom { position: fixed; inset: 0; background: rgba(252,252,252,.96); display: none; align-items: center;
+          justify-content: center; z-index: 9; cursor: zoom-out; }
+  #zoom img { max-width: 92vw; max-height: 92vh; border-radius: 8px; box-shadow: 0 10px 40px rgba(0,0,0,.15); }
+
+  @media (max-width: 760px) {
+    body { display: block; }
+    aside { width: auto; height: auto; position: static; flex-direction: row; align-items: center; padding: 12px; gap: 6px; flex-wrap: wrap; }
+    .brand { padding: 0 8px 0 4px; }
+    nav { display: flex; gap: 2px; }
+    .side-foot { display: none; }
+    main { padding: 28px 18px 80px; }
+    .detail { flex-direction: column; }
+    .fields { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand"><div class="mark">£</div>Receipt Checker</div>
+  <nav id="nav"></nav>
+  <div class="side-foot">Private. Everything stays on this Mac. Nothing is uploaded.
+    <div class="ver"><span id="ver"></span> · <button class="textbtn" id="checkUpdate">Check for updates</button></div></div>
+</aside>
+
+<main>
+  <div id="update"><div><div class="t" id="updT"></div><div class="s" id="updS"></div></div>
+    <button class="pill" id="doUpdate">Update now</button></div>
+  <h1 id="h1"></h1>
+  <p class="sub" id="sub"></p>
+
+  <div id="drop">
+    <div><div class="t">Drop receipt photos or bank statements here</div>
+      <div class="s">Photos (JPG, HEIC, PNG) or statement downloads (CSV). Lots at once is fine.</div></div>
+    <button class="pill" id="choose">Choose files</button>
+    <input type="file" id="picker" multiple accept="image/*,.heic,.csv" hidden>
+  </div>
+  <div id="progress"></div>
+
+  <div id="view"></div>
+
+  <details class="help">
+    <summary>How to download bank statements</summary>
+    <ul>
+      <li><b>Amex:</b> sign in at americanexpress.com/uk → Statements &amp; Activity → Download → CSV.</li>
+      <li><b>First Direct:</b> sign in to online banking → open the account → Download transactions → CSV.</li>
+      <li><b>Nationwide:</b> sign in to Internet Bank → open the account → Download transactions → CSV.</li>
+      <li>Drag the file in above. Overlapping dates are fine, as nothing is counted twice.</li>
+    </ul>
+  </details>
+</main>
+<div id="zoom"><img alt=""></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const money = v => v == null ? "—" : "£" + Number(v).toFixed(2);
+const nice = d => d ? new Date(d + "T12:00").toLocaleDateString("en-GB", {day: "numeric", month: "short", year: "numeric"}) : "No date";
+const short = d => d ? new Date(d + "T12:00").toLocaleDateString("en-GB", {day: "numeric", month: "short"}) : "";
+const monthOf = d => d ? new Date(d + "T12:00").toLocaleDateString("en-GB", {month: "long", year: "numeric"}) : "No date";
+
+let S = null, view = "check", open = null, picking = null, query = "", openBank = {};
+
+const verified = r => r.status === "matched" || r.status === "cash";
+const needsLook = r => ["mismatch", "notfound", "unreadable"].includes(r.status);
+
+async function refresh() { S = await (await fetch("/api/state")).json(); render(); }
+
+function render() {
+  const check = S.receipts.filter(r => !verified(r));
+  const lib = S.receipts.filter(verified);
+  const problems = check.filter(needsLook).length;
+  $("#nav").innerHTML = [
+    ["check", "To check", problems || check.length, problems > 0],
+    ["library", "Library", lib.length, false],
+    ["statements", "Statements", S.statements.length, false],
+  ].map(([k, t, n, alert]) => `<a data-view="${k}" class="${view === k ? "on" : ""}">${t}
+      <span class="n ${alert ? "alert" : ""}">${n || ""}</span></a>`).join("");
+
+  if (view === "check") renderCheck(check, problems);
+  if (view === "library") renderLibrary(lib);
+  if (view === "statements") renderStatements();
+}
+
+// ---------------------------------------------------------------- To check
+function renderCheck(list, problems) {
+  const waiting = list.filter(r => r.status === "waiting");
+  const look = list.filter(r => r.status !== "waiting");
+  if (!S.receipts.length) {
+    $("#h1").textContent = "Let's check some receipts.";
+    $("#sub").textContent = S.statements.length ? "Drop in photos of your receipts." : "Start by dropping in a bank statement, then photos of your receipts.";
+  } else if (problems) {
+    $("#h1").textContent = problems === 1 ? "1 receipt needs a look." : `${problems} receipts need a look.`;
+    $("#sub").textContent = "Everything else matched and is in the Library.";
+  } else {
+    $("#h1").textContent = "All good. Nothing to worry about.";
+    $("#sub").textContent = waiting.length ? `${waiting.length} waiting for a newer statement.` : "Every receipt matched a charge. They're safe to throw away.";
+  }
+  let html = "";
+  if (look.length) html += `<div class="list">${look.map(receiptRow).join("")}</div>`;
+  if (waiting.length) html += `<div class="section">Waiting for a newer statement</div><div class="list">${waiting.map(receiptRow).join("")}</div>`;
+  if (!list.length && S.receipts.length) html += `<div class="empty">Nothing to check. <a href="#" data-view="library">Open the Library →</a></div>`;
+  $("#view").innerHTML = html;
+}
+
+const TAGS = {
+  mismatch: ["bad", "Doesn't match"], notfound: ["bad", "Not found"], unreadable: ["bad", "Needs details"],
+  waiting: ["plain", "Waiting"], matched: ["good", "Verified"], cash: ["plain", "Cash"],
+};
+
+function receiptRow(r) {
+  const [cls, label] = TAGS[r.status] || ["plain", r.status];
+  const meta = [nice(r.date), r.tx ? r.tx.bank : null].filter(Boolean).join(" · ");
+  return `<div class="row" data-open="${r.id}">
+      <span class="dot ${needsLook(r) ? "" : "off"}"></span>
+      <img class="thumb" src="/photo/${encodeURIComponent(r.photo)}" alt="" loading="lazy">
+      <div class="main-col"><div class="title">${esc(r.merchant) || "Unknown shop"}</div><div class="meta">${esc(meta)}</div></div>
+      <span class="tag ${cls}">${label}</span>
+      <span class="amt">${money(r.total)}</span>
+    </div>${open === r.id ? detail(r) : ""}`;
+}
+
+function detail(r) {
+  const tx = r.tx;
+  let say = "", cls = "", explain = "";
+  if (r.status === "matched") { cls = "good"; say = "Verified. The charge matches the receipt."; explain = r.binned ? "Marked as thrown away." : "Safe to throw the paper away. The photo stays here."; }
+  if (r.status === "cash") { say = "Paid cash, so there's nothing to check."; explain = "Safe to throw away."; }
+  if (r.status === "mismatch") { cls = "bad"; const d = r.difference;
+    say = `Charged ${money(tx.amount)}, but the receipt says ${money(r.total)}.`;
+    explain = `That's ${money(Math.abs(d))} ${d > 0 ? "more" : "less"} than the receipt. If it was a tip or the total was misread, fix it below or say it's fine.`; }
+  if (r.status === "notfound") { cls = "bad"; say = "No matching charge on your statements.";
+    explain = "Was it paid with cash or another card? Or check the total and date below match the photo."; }
+  if (r.status === "unreadable") { cls = "bad"; say = `Couldn't read the ${r.total == null ? "total" : "date"}.`;
+    explain = "Please type it in below. Click the photo to zoom in."; }
+  if (r.status === "waiting") { say = "Waiting for a newer statement.";
+    explain = `Your statements don't reach ${nice(r.date)} yet. Drop in a fresh download later and it'll check itself.`; }
+
+  const charge = tx ? `<div class="charge"><span>${esc(tx.bank)} · ${short(tx.date)} · ${esc(tx.desc)}</span><b>${money(tx.amount)}</b></div>` : "";
+  const b = [];
+  if (r.status === "mismatch") b.push(`<button class="pill small" data-act="accept" data-id="${r.id}">It's fine</button>`);
+  if (r.status === "matched" || r.status === "cash") b.push(r.binned
+      ? `<button class="pill small ghost" data-act="unbin" data-id="${r.id}">Not thrown away</button>`
+      : `<button class="pill small" data-act="bin" data-id="${r.id}">I've thrown it away</button>`);
+  if (!verified(r)) b.push(`<button class="pill small ghost" data-act="cash" data-id="${r.id}">Paid cash</button>`);
+  if (r.status === "cash") b.push(`<button class="pill small ghost" data-act="uncash" data-id="${r.id}">Wasn't cash</button>`);
+  if (r.status !== "cash" && r.nearby && r.nearby.length) b.push(`<button class="textbtn" data-act="pick" data-id="${r.id}">${r.status === "matched" ? "Wrong charge?" : "Choose the charge myself"}</button>`);
+  if (r.link) b.push(`<button class="textbtn" data-act="unlink" data-id="${r.id}">Undo my choice</button>`);
+  b.push(`<button class="textbtn" data-act="delete" data-id="${r.id}">Delete</button>`);
+
+  const pick = picking === r.id ? `<div class="pick">${r.nearby.map(t => `<div class="p" data-link="${esc(t.id)}" data-id="${r.id}">
+      <span>${short(t.date)} · ${esc(t.bank)} · ${esc(t.desc)}</span><b>${money(t.amount)}</b></div>`).join("")}</div>` : "";
+
+  return `<div class="detail">
+    <img src="/photo/${encodeURIComponent(r.photo)}" alt="receipt photo" data-zoom>
+    <div class="info">
+      <div class="say ${cls}">${say}</div>
+      <div class="explain">${explain}</div>
+      ${charge}
+      <div class="fields">
+        <div><label>Shop</label><input value="${esc(r.merchant)}" data-field="merchant" data-id="${r.id}" placeholder="Shop name"></div>
+        <div><label>Total</label><input value="${r.total != null ? Number(r.total).toFixed(2) : ""}" data-field="total" data-id="${r.id}" placeholder="0.00" inputmode="decimal"></div>
+        <div><label>Date</label><input value="${r.date ? r.date.split("-").reverse().join("/") : ""}" data-field="date" data-id="${r.id}" placeholder="dd/mm/yyyy"></div>
+      </div>
+      <div class="btns">${b.join("")}</div>
+      ${pick}
+    </div>
+  </div>`;
+}
+
+// ---------------------------------------------------------------- Library
+function renderLibrary(lib) {
+  $("#h1").textContent = "Library";
+  $("#sub").textContent = lib.length ? `${lib.length} verified receipt${lib.length === 1 ? "" : "s"}. The paper can go, the photos stay here.` : "Verified receipts will appear here.";
+  const q = query.toLowerCase();
+  const list = lib.filter(r => !q || [r.merchant, r.total != null ? Number(r.total).toFixed(2) : "", nice(r.date), r.tx && r.tx.bank]
+    .join(" ").toLowerCase().includes(q)).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  let html = `<input class="search" id="search" placeholder="Search shop, amount or date" value="${esc(query)}">`;
+  if (!list.length) html += `<div class="empty">${lib.length ? "No receipts match that search." : "Nothing verified yet."}</div>`;
+  let month = null;
+  for (const r of list) {
+    const m = monthOf(r.date);
+    if (m !== month) {
+      if (month !== null) html += `</div>`;
+      const sum = list.filter(x => monthOf(x.date) === m).reduce((s, x) => s + (x.total || 0), 0);
+      html += `<div class="section">${m} · ${money(sum)}</div><div class="list">`;
+      month = m;
+    }
+    html += receiptRow(r);
+  }
+  if (month !== null) html += `</div>`;
+  $("#view").innerHTML = html;
+  const s = $("#search");
+  s.oninput = () => { query = s.value; const pos = s.selectionStart; renderLibrary(lib); const n = $("#search"); n.focus(); n.setSelectionRange(pos, pos); };
+}
+
+// ---------------------------------------------------------------- Statements
+function renderStatements() {
+  $("#h1").textContent = "Statements";
+  const banks = [...new Set(S.statements.map(s => s.bank))];
+  $("#sub").textContent = banks.length ? `${banks.join(", ")}. A tick means it has a receipt, ! means it doesn't match one.` : "Download a CSV statement from each bank and drop it in above.";
+  let html = "";
+  if (!banks.length) html = `<div class="empty">No statements yet.</div>`;
+  for (const bank of banks) {
+    const files = S.statements.filter(s => s.bank === bank);
+    const cov = S.coverage[bank];
+    const txs = S.transactions.filter(t => t.bank === bank && t.spend);
+    const ticked = txs.filter(t => t.receipt).length;
+    const showAll = openBank[bank];
+    html += `<div class="bankhead"><b>${esc(bank)}</b><span class="meta">${cov ? `${nice(cov.from)} – ${nice(cov.to)}` : ""} · ${ticked} of ${txs.length} charges have a receipt</span></div>`;
+    html += `<div class="list">${(showAll ? txs : txs.slice(0, 12)).map(t => `
+      <div class="row" ${t.receipt || t.flag ? `data-goto="${t.receipt || t.flag}"` : ""} style="${t.receipt || t.flag ? "" : "cursor:default"}">
+        <span class="tag ${t.receipt ? "good" : t.flag ? "bad" : "plain"}" style="width:26px;text-align:center;padding:2px 0">${t.receipt ? "✓" : t.flag ? "!" : "·"}</span>
+        <div class="main-col"><div class="title" style="font-size:15px">${esc(t.desc) || "—"}</div><div class="meta">${nice(t.date)}</div></div>
+        <span class="amt">${money(t.amount)}</span>
+      </div>`).join("")}</div>`;
+    if (txs.length > 12) html += `<button class="textbtn" data-bank="${esc(bank)}">${showAll ? "Show fewer" : `Show all ${txs.length} charges`}</button>`;
+    html += `<div class="files">${files.map(f => `<span>${esc(f.file)} <button class="textbtn" data-rename="${f.id}" data-name="${esc(f.bank)}">rename</button><button class="textbtn" data-delstmt="${f.id}">remove</button></span>`).join("")}</div>`;
+  }
+  $("#view").innerHTML = html;
+}
+
+// ---------------------------------------------------------------- actions
+async function update(id, changes) {
+  await fetch(`/api/receipt/${id}`, {method: "POST", body: JSON.stringify(changes)});
+  await refresh();
+}
+
+document.addEventListener("click", async e => {
+  const t = e.target;
+  const v = t.closest("[data-view]");
+  if (v) { e.preventDefault(); view = v.dataset.view; open = picking = null; return render(); }
+  if (t.dataset.zoom !== undefined) { $("#zoom img").src = t.src; $("#zoom").style.display = "flex"; return; }
+  if (t.closest("#zoom")) { $("#zoom").style.display = "none"; return; }
+  if (t.id === "choose") return $("#picker").click();
+  const link = t.closest("[data-link]");
+  if (link) { picking = null; return update(link.dataset.id, {link: link.dataset.link, cash: false}); }
+  const go = t.closest("[data-goto]");
+  if (go) { const r = S.receipts.find(x => x.id === go.dataset.goto); view = verified(r) ? "library" : "check"; open = r.id; query = ""; render();
+            document.querySelector(`[data-open="${r.id}"]`)?.scrollIntoView({block: "center"}); return; }
+  if (t.dataset.bank) { openBank[t.dataset.bank] = !openBank[t.dataset.bank]; return render(); }
+  if (t.dataset.delstmt) {
+    if (confirm("Remove this statement? You can drop it in again any time.")) { await fetch(`/api/statement/${t.dataset.delstmt}`, {method: "DELETE"}); refresh(); }
+    return;
+  }
+  if (t.dataset.rename) {
+    const name = prompt("What should this account be called?", t.dataset.name);
+    if (name) { await fetch(`/api/statement/${t.dataset.rename}/bank`, {method: "POST", body: JSON.stringify({bank: name})}); refresh(); }
+    return;
+  }
+  const act = t.dataset.act, id = t.dataset.id;
+  if (act) {
+    const r = S.receipts.find(x => x.id === id);
+    if (act === "bin") return update(id, {binned: true});
+    if (act === "unbin") return update(id, {binned: false});
+    if (act === "cash") return update(id, {cash: true, link: null});
+    if (act === "uncash") return update(id, {cash: false});
+    if (act === "accept") return update(id, {link: r.tx.id});
+    if (act === "unlink") return update(id, {link: null});
+    if (act === "pick") { picking = picking === id ? null : id; return render(); }
+    if (act === "delete" && confirm("Delete this receipt from the app?")) { await fetch(`/api/receipt/${id}`, {method: "DELETE"}); open = null; return refresh(); }
+    return;
+  }
+  const row = t.closest("[data-open]");
+  if (row) { open = open === row.dataset.open ? null : row.dataset.open; picking = null; render(); }
+});
+
+document.addEventListener("change", e => {
+  const t = e.target;
+  if (t.dataset.field) update(t.dataset.id, {[t.dataset.field]: t.value.trim()});
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Enter" && e.target.dataset.field) e.target.blur();
+  if (e.key === "Escape") $("#zoom").style.display = "none";
+});
+
+// ---------------------------------------------------------------- uploads
+const drop = $("#drop");
+$("#picker").addEventListener("change", e => { upload([...e.target.files]); e.target.value = ""; });
+let dragDepth = 0;
+document.addEventListener("dragenter", e => { e.preventDefault(); dragDepth++; drop.classList.add("over"); });
+document.addEventListener("dragover", e => e.preventDefault());
+document.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; drop.classList.remove("over"); } });
+document.addEventListener("drop", e => { e.preventDefault(); dragDepth = 0; drop.classList.remove("over"); upload([...e.dataTransfer.files]); });
+
+async function upload(files) {
+  if (!files.length) return;
+  const p = $("#progress");
+  const errors = [];
+  let photos = 0, statements = [];
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    p.textContent = `Reading ${i + 1} of ${files.length}: ${f.name}…`;
+    try {
+      const res = await fetch(`/api/upload?name=${encodeURIComponent(f.name)}`, {method: "POST", body: f});
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error);
+      if (j.kind === "receipt") photos++; else statements.push(`${j.bank} (${j.count} transactions)`);
+    } catch (err) { errors.push(err.message); }
+  }
+  const done = [];
+  if (photos) done.push(`${photos} receipt${photos > 1 ? "s" : ""}`);
+  if (statements.length) done.push(`statement: ${statements.join(", ")}`);
+  p.innerHTML = (done.length ? `Added ${esc(done.join(" and "))}.` : "") + errors.map(m => `<div class="err">${esc(m)}</div>`).join("");
+  if (photos) view = "check"; else if (statements.length) view = view === "statements" ? "statements" : view;
+  await refresh();
+  if (!errors.length) setTimeout(() => p.textContent = "", 5000);
+}
+
+// ---------------------------------------------------------------- updates
+async function checkUpdate(force) {
+  try {
+    const u = await (await fetch("/api/update" + (force ? "?refresh=1" : ""))).json();
+    $("#ver").textContent = "Version " + u.current;
+    if (u.available) {
+      $("#updT").textContent = `A new version (${u.latest}) is ready.`;
+      $("#updS").textContent = (u.notes || "Fixes and improvements.").split("\n")[0].slice(0, 140) + " Your receipts are kept safe.";
+      $("#update").style.display = "flex";
+    } else if (force) {
+      alert(u.error ? "Couldn't check for updates right now. Are you connected to the internet?" : "You have the latest version.");
+    }
+  } catch (e) { if (force) alert("Couldn't check for updates right now."); }
+}
+$("#checkUpdate").onclick = () => checkUpdate(true);
+$("#doUpdate").onclick = async () => {
+  const b = $("#doUpdate"); b.disabled = true; b.textContent = "Updating…";
+  const res = await fetch("/api/update", {method: "POST"});
+  const j = await res.json();
+  if (!res.ok) { alert(j.error); b.disabled = false; b.textContent = "Update now"; return; }
+  $("#updT").textContent = "Updated. Reopening…"; $("#updS").textContent = "";
+};
+
+refresh();
+checkUpdate(false);
+</script>
+</body>
+</html>
