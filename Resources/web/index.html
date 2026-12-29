@@ -31,7 +31,9 @@
   nav .n.alert { color: #fff; background: var(--orange); border-radius: 999px; padding: 0 7px; font-weight: 600; }
   .side-foot { margin-top: auto; padding: 0 10px; color: var(--faint); font-size: 13px; line-height: 1.45; }
   .side-foot .ver { margin-top: 8px; }
-  .side-foot .textbtn { font-size: 13px; padding: 0; color: var(--faint); }
+  .nudge { background: var(--orange-bg); color: var(--ink); border-radius: 10px; padding: 8px 10px; margin-bottom: 12px; }
+  .nudge .textbtn { color: var(--orange); text-decoration: underline; }
+  .side-foot .textbtn { font-size: 13px; padding: 0; color: var(--muted); text-decoration: underline; text-decoration-color: rgba(28,28,28,.2); }
   #update { display: none; align-items: center; justify-content: space-between; gap: 14px; background: var(--orange-bg);
             border-radius: 12px; padding: 12px 16px; margin: 0 0 26px; }
   #update .t { font-size: 15px; }
@@ -142,7 +144,11 @@
 <aside>
   <div class="brand"><div class="mark">£</div>Receipt Checker</div>
   <nav id="nav"></nav>
-  <div class="side-foot">Private. Everything stays on this Mac. Nothing is uploaded.
+  <div class="side-foot">
+    <div id="saveNudge" class="nudge" style="display:none">Keep a spare copy safe. <button class="textbtn" data-copydrive="1">Copy to a USB stick</button></div>
+    Saved on this Mac in your <button class="textbtn" data-reveal="folder">Receipt Checker folder</button>.
+    Nothing is uploaded.
+    <div style="margin-top:6px"><button class="textbtn" data-reveal="records">Open my records</button> · <button class="textbtn" data-copydrive="1">Copy to USB stick</button></div>
     <div class="ver"><span id="ver"></span> · <button class="textbtn" id="checkUpdate">Check for updates</button></div></div>
 </aside>
 
@@ -385,6 +391,8 @@ document.addEventListener("click", async e => {
   const go = t.closest("[data-goto]");
   if (go) { const r = S.receipts.find(x => x.id === go.dataset.goto); view = verified(r) ? "library" : "check"; open = r.id; query = ""; render();
             document.querySelector(`[data-open="${r.id}"]`)?.scrollIntoView({block: "center"}); return; }
+  if (t.dataset.reveal) { fetch(`/api/reveal?what=${t.dataset.reveal}`, {method: "POST"}); return; }
+  if (t.dataset.copydrive) { fetch("/api/copy-to-drive", {method: "POST"}); return; }
   const tick = t.closest("[data-tick]");
   if (tick && !tick.dataset.goto) {
     const on = tick.dataset.on !== "1";
@@ -487,8 +495,17 @@ $("#doUpdate").onclick = async () => {
   $("#updT").textContent = "Updated. Reopening…"; $("#updS").textContent = "";
 };
 
-refresh();
+async function checkStorage() {
+  try {
+    const s = await (await fetch("/api/storage")).json();
+    const hasData = S && (S.receipts.length || S.statements.length);
+    $("#saveNudge").style.display = hasData && (s.lastCopyDays == null || s.lastCopyDays > 30) ? "block" : "none";
+  } catch (e) {}
+}
+
+refresh().then(checkStorage);
 checkUpdate(false);
+setInterval(checkStorage, 60000);
 </script>
 </body>
 </html>

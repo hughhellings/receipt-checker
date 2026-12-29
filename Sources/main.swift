@@ -10,11 +10,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     var app: App!
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let dataDir = ProcessInfo.processInfo.environment["RECEIPT_CHECKER_DATA"].map { URL(fileURLWithPath: $0) }
-            ?? support.appendingPathComponent("Receipt Checker")
+        // Her files live in a visible folder in her home folder: ~/Receipt Checker
+        let env = ProcessInfo.processInfo.environment["RECEIPT_CHECKER_DATA"]
+        let dataDir = env.map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Receipt Checker")
         let webDir = Bundle.main.resourceURL!.appendingPathComponent("web")
-        app = App(store: Store(dir: dataDir), webDir: webDir, updater: Updater())
+        let store = Store(dir: dataDir)
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        if let old = ProcessInfo.processInfo.environment["RECEIPT_CHECKER_OLD_DATA"] {
+            migrateOldData(from: URL(fileURLWithPath: old), to: store)          // for testing the move
+        } else if env == nil {
+            migrateOldData(from: support.appendingPathComponent("Receipt Checker"), to: store)
+        }
+        app = App(store: store, webDir: webDir, updater: Updater())
 
         buildMenu()
         buildWindow()
@@ -63,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About Receipt Checker", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Show My Files in Finder", action: #selector(showData), keyEquivalent: "")
+        appMenu.addItem(withTitle: "Show My Receipt Checker Folder", action: #selector(showData), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Receipt Checker", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Quit Receipt Checker", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -72,6 +80,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let fileItem = NSMenuItem(); main.addItem(fileItem)
         let fileMenu = NSMenu(title: "File")
         fileMenu.addItem(withTitle: "Add Receipts or Statements…", action: #selector(chooseFiles), keyEquivalent: "o")
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(withTitle: "Show My Receipt Checker Folder", action: #selector(showData), keyEquivalent: "")
+        fileMenu.addItem(withTitle: "Copy Everything to a USB Stick or Drive…", action: #selector(copyToDrive), keyEquivalent: "")
+        fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         fileItem.submenu = fileMenu
 
@@ -105,7 +117,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     @objc func showData() { NSWorkspace.shared.activateFileViewerSelecting([app.store.dir]) }
+    @objc func copyToDriveFromPage() { copyToDrive() }
     @objc func reload() { web.reload() }
+
+    /// Copies the whole Receipt Checker folder onto a USB stick or external drive she picks.
+    @objc func copyToDrive() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
+        panel.prompt = "Copy Here"
+        panel.message = "Choose your USB stick or drive (or a folder on it). A dated copy of everything will be put there."
+        if let vols = try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: "/Volumes"), includingPropertiesForKeys: nil),
+           let usb = vols.first(where: { $0.lastPathComponent != "Macintosh HD" }) { panel.directoryURL = usb }
+        panel.beginSheetModal(for: window) { [weak self] r in
+            guard r == .OK, let dest = panel.url, let self = self else { return }
+            let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH.mm"
+            let target = dest.appendingPathComponent("Receipt Checker copy \(f.string(from: Date()))")
+            DispatchQueue.global().async {
+                var err: Error?
+                do { try FileManager.default.copyItem(at: self.app.store.dir, to: target) } catch { err = error }
+                DispatchQueue.main.async {
+                    let a = NSAlert()
+                    if let e = err {
+                        a.messageText = "The copy didn't work"
+                        a.informativeText = "\(e.localizedDescription)\n\nCheck the USB stick is plugged in and has space, then try again."
+                    } else {
+                        a.messageText = "All copied ✓"
+                        a.informativeText = "Everything is safely copied to \"\(target.lastPathComponent)\" on \(dest.lastPathComponent)."
+                        UserDefaults.standard.set(Date(), forKey: "lastDriveCopy")
+                    }
+                    a.beginSheetModal(for: self.window, completionHandler: nil)
+                }
+            }
+        }
+    }
     @objc func chooseFiles() { web.evaluateJavaScript("document.getElementById('picker').click()") }
     @objc func zoomIn() { web.pageZoom = min(web.pageZoom + 0.1, 2.0) }
     @objc func zoomOut() { web.pageZoom = max(web.pageZoom - 0.1, 0.7) }

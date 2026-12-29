@@ -2,6 +2,7 @@
 
 import Foundation
 import Network
+import AppKit
 
 struct Request {
     let method: String, path: String, query: [String: String], body: Data
@@ -112,6 +113,18 @@ final class App {
             return upload(req)
         case ("GET", "/api/update"):
             return .json(updater.status(refresh: req.query["refresh"] == "1"))
+        case ("POST", "/api/reveal"):
+            let target = req.query["what"] == "records" ? store.dir.appendingPathComponent(RECORDS_NAME) : store.dir
+            DispatchQueue.main.async { NSWorkspace.shared.activateFileViewerSelecting([target]) }
+            return .json(["ok": true])
+        case ("GET", "/api/storage"):
+            let last = UserDefaults.standard.object(forKey: "lastDriveCopy") as? Date
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            return .json(["folder": store.dir.path.replacingOccurrences(of: home, with: "~"),
+                          "lastCopyDays": last.map { Int(Date().timeIntervalSince($0) / 86400) as Any } ?? NSNull()])
+        case ("POST", "/api/copy-to-drive"):
+            DispatchQueue.main.async { (NSApp.delegate as? AppDelegate)?.copyToDrive() }
+            return .json(["ok": true])
         case ("POST", "/api/tick"):
             let obj = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any]
             guard let id = obj?["id"] as? String else { return .error("Bad request") }
@@ -138,7 +151,12 @@ final class App {
         }
         if parts.count >= 3 && parts[0] == "api" && parts[1] == "statement" {
             if req.method == "DELETE" {
-                store.change { $0.statements.removeAll { $0.id == parts[2] } }
+                let original: String? = store.change { db in
+                    let o = db.statements.first { $0.id == parts[2] }?.original
+                    db.statements.removeAll { $0.id == parts[2] }
+                    return o
+                }
+                if let o = original { store.keepDeleted(store.statementsDir.appendingPathComponent(o)) }
                 return .json(["ok": true])
             }
             if req.method == "POST" && parts.count == 4 && parts[3] == "bank" {
@@ -200,7 +218,7 @@ final class App {
     private func deleteReceipt(_ id: String) -> Response {
         store.change { $0.receipts.removeAll { $0.id == id } }
         if let files = try? FileManager.default.contentsOfDirectory(atPath: store.photos.path) {
-            for f in files where f.hasPrefix(id) { try? FileManager.default.removeItem(at: store.photos.appendingPathComponent(f)) }
+            for f in files where f.hasPrefix(id) { store.keepDeleted(store.photos.appendingPathComponent(f)) }
         }
         return .json(["ok": true])
     }

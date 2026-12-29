@@ -9,11 +9,26 @@ A simple Mac app that checks your receipts against your bank statements, so you 
 Every receipt then shows as one of:
 
 - **Verified.** The charge on your statement matches the receipt. Throw the paper away. The photo is kept in **Verified**.
+
+The **Statements** section works like ticking off a paper statement. Each statement shows how many charges are left. Charges tick themselves when a receipt matches, and you can tick any charge by hand.
 - **Doesn't match.** You were charged a different amount from the receipt, for example £8.85 charged when the receipt says £6.85.
 - **Not found.** There's no matching charge. Maybe it was paid in cash or with another card.
 - **Waiting.** Your statements don't cover that date yet.
 
-**It's private.** Receipts are read by your Mac's built-in text recognition. Nothing is uploaded anywhere, and there's no account or bank login. Your receipts and statements are stored in `~/Library/Application Support/Receipt Checker`.
+**It's private.** Receipts are read by your Mac's built-in text recognition. Nothing is uploaded anywhere, and there's no account or bank login.
+
+## Where your things are saved
+
+Everything is saved on your Mac in a **Receipt Checker** folder in your home folder. Click *Receipt Checker folder* at the bottom of the app's sidebar to open it.
+
+- **Receipt Checker Records.md** is a readable record of every statement, with ✓ for each charge that's ticked off, plus your verified receipts and anything that needs checking. It updates itself.
+- **Receipt photos** holds every receipt photo, sorted by month and named by date, shop and amount.
+- **Statements** holds the statement files you added.
+- **Backups** holds an automatic copy of everything for each day you use the app. The last 90 days are kept.
+
+Deleted receipts aren't erased. They're kept in *App data/deleted*. Updating the app never touches your folder.
+
+**For a spare copy,** plug in a USB stick and click **Copy to USB stick** in the sidebar (or *File → Copy Everything to a USB Stick or Drive…*). The app reminds you if you haven't made a copy for a month. Time Machine backs up the folder too, if you use it.
 
 ## Install
 

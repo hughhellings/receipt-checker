@@ -14,6 +14,7 @@ struct Tx: Codable { var date: String; var desc: String; var amount: Double; var
 
 struct Statement: Codable {
     var id: String; var bank: String; var file: String; var added: String; var transactions: [Tx]
+    var original: String?   // the statement file she dropped in, kept in Statements/
 }
 
 struct Receipt: Codable {
@@ -28,34 +29,120 @@ struct DB: Codable {
     var ticks: [String]? = nil   // charges she has ticked off herself
 }
 
+/// Everything lives in one visible folder (~/Receipt Checker):
+///   Receipt Checker Records.md   a readable record, rewritten after every change
+///   Receipt photos/              the photos, by month, with readable names
+///   Statements/                  the statement files she dropped in
+///   Backups/                     a copy of the data for each day the app was used
+///   App data/                    what the app itself reads (leave alone)
 final class Store {
-    let dir: URL, photos: URL, dbURL: URL
+    let dir: URL, appData: URL, photos: URL, dbURL: URL, statementsDir: URL, backups: URL, deleted: URL
     private let lock = NSLock()
+    private let exportQueue = DispatchQueue(label: "export")
+    private var exportPending = false
+    private var savedUnreadable = false
 
     init(dir: URL) {
         self.dir = dir
-        photos = dir.appendingPathComponent("receipts")
-        dbURL = dir.appendingPathComponent("db.json")
-        try? FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+        appData = dir.appendingPathComponent("App data")
+        photos = appData.appendingPathComponent("receipts")
+        deleted = appData.appendingPathComponent("deleted")
+        dbURL = appData.appendingPathComponent("db.json")
+        statementsDir = dir.appendingPathComponent("Statements")
+        backups = dir.appendingPathComponent("Backups")
+        for d in [photos, deleted, statementsDir, backups] { try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+        dailyBackup()
+        scheduleExport()
     }
 
     func read() -> DB {
-        guard let data = try? Data(contentsOf: dbURL), let db = try? JSONDecoder().decode(DB.self, from: data) else { return DB() }
-        return db
+        guard let data = try? Data(contentsOf: dbURL) else { return DB() }
+        if let db = try? JSONDecoder().decode(DB.self, from: data) { return db }
+        // Never start again from nothing over a file we can't read: keep it aside first.
+        if !savedUnreadable {
+            savedUnreadable = true
+            let keep = backups.appendingPathComponent("unreadable-\(nowStamp().replacingOccurrences(of: ":", with: "-")).json")
+            try? FileManager.default.copyItem(at: dbURL, to: keep)
+        }
+        if let newest = backupFiles().last, let d = try? Data(contentsOf: newest), let db = try? JSONDecoder().decode(DB.self, from: d) {
+            return db   // fall back to the most recent good daily backup
+        }
+        return DB()
     }
 
     /// Read-modify-write under a lock so two uploads at once can't clobber each other.
     @discardableResult
     func change<T>(_ body: (inout DB) -> T) -> T {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
         var db = read()
         let result = body(&db)
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? enc.encode(db) { try? data.write(to: dbURL, options: .atomic) }
+        lock.unlock()
+        dailyBackup()
+        scheduleExport()
         return result
     }
 
     func snapshot() -> DB { lock.lock(); defer { lock.unlock() }; return read() }
+
+    private func backupFiles() -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: backups, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix("Receipt Checker data ") }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    /// One copy of the data per day (the last 90 days are kept).
+    func dailyBackup() {
+        // Only back up data that reads properly, so a damaged file never replaces a good backup.
+        guard let data = try? Data(contentsOf: dbURL), (try? JSONDecoder().decode(DB.self, from: data)) != nil else { return }
+        let today = backups.appendingPathComponent("Receipt Checker data \(Day.today()).json")
+        try? FileManager.default.removeItem(at: today)
+        try? FileManager.default.copyItem(at: dbURL, to: today)
+        for old in backupFiles().dropLast(90) { try? FileManager.default.removeItem(at: old) }
+    }
+
+    /// Rewrite the readable record and photo folder shortly after changes settle.
+    func scheduleExport() {
+        exportQueue.async {
+            if self.exportPending { return }
+            self.exportPending = true
+            self.exportQueue.asyncAfter(deadline: .now() + 1.0) {
+                self.exportPending = false
+                writeRecords(self)
+            }
+        }
+    }
+
+    /// Moves a file into App data/deleted rather than erasing it.
+    func keepDeleted(_ url: URL) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        var dest = deleted.appendingPathComponent(url.lastPathComponent)
+        if FileManager.default.fileExists(atPath: dest.path) {
+            dest = deleted.appendingPathComponent("\(newID())-\(url.lastPathComponent)")
+        }
+        try? FileManager.default.moveItem(at: url, to: dest)
+    }
+}
+
+/// Moves data from where version 1.2 and earlier kept it (hidden in Library) into the visible folder.
+func migrateOldData(from old: URL, to store: Store) {
+    let fm = FileManager.default
+    let oldDB = old.appendingPathComponent("db.json")
+    guard fm.fileExists(atPath: oldDB.path), !fm.fileExists(atPath: store.dbURL.path) else { return }
+    do {
+        try fm.copyItem(at: oldDB, to: store.dbURL)
+        let oldPhotos = old.appendingPathComponent("receipts")
+        for f in (try? fm.contentsOfDirectory(atPath: oldPhotos.path)) ?? [] {
+            let dest = store.photos.appendingPathComponent(f)
+            if !fm.fileExists(atPath: dest.path) { try fm.copyItem(at: oldPhotos.appendingPathComponent(f), to: dest) }
+        }
+        // Only remove the old copy once everything is safely across.
+        try? fm.moveItem(at: old, to: store.backups.appendingPathComponent("Before moving (\(Day.today()))"))
+        store.dailyBackup()
+        store.scheduleExport()
+    } catch {
+        NSLog("Receipt Checker: couldn't move old data: \(error)")
+    }
 }
 
 // MARK: - Small helpers
@@ -729,7 +816,24 @@ func addReceipt(_ store: Store, filename: String, data: Data) throws -> String {
 func addStatement(_ store: Store, filename: String, data: Data) throws -> (String, Int) {
     let isPDF = data.prefix(5) == Data("%PDF-".utf8) || filename.lowercased().hasSuffix(".pdf")
     let (bank, txs) = isPDF ? try parsePDFStatement(filename: filename, data: data) : try parseStatement(filename: filename, data: data)
-    let st = Statement(id: newID(), bank: bank, file: filename, added: nowStamp(), transactions: txs)
+    let txKey: ([Tx]) -> [String] = { $0.map { "\($0.date)|\($0.amount)|\($0.desc)|\($0.spend)" } }
+    if store.snapshot().statements.contains(where: { $0.bank == bank && txKey($0.transactions) == txKey(txs) }) {
+        throw ImportError(message: "That statement is already in the app, so it wasn't added again.")
+    }
+    // Keep her original file, named so she can find it: "Amex 25 Oct 2026 to 24 Nov 2026.pdf"
+    let from = txs.map { $0.date }.min() ?? "", to = txs.map { $0.date }.max() ?? ""
+    let ext = (filename as NSString).pathExtension.isEmpty ? (isPDF ? "pdf" : "csv") : (filename as NSString).pathExtension.lowercased()
+    var name = safeFileName("\(bank) \(longDate(from)) to \(longDate(to))")
+    var dest = store.statementsDir.appendingPathComponent("\(name).\(ext)")
+    var n = 2
+    while FileManager.default.fileExists(atPath: dest.path) {
+        if (try? Data(contentsOf: dest)) == data { break }   // the same file dropped in twice
+        name = safeFileName("\(bank) \(longDate(from)) to \(longDate(to)) (\(n))"); n += 1
+        dest = store.statementsDir.appendingPathComponent("\(name).\(ext)")
+    }
+    if !FileManager.default.fileExists(atPath: dest.path) { try? data.write(to: dest) }
+    var st = Statement(id: newID(), bank: bank, file: filename, added: nowStamp(), transactions: txs)
+    st.original = dest.lastPathComponent
     store.change { $0.statements.append(st) }
     return (bank, txs.count)
 }
