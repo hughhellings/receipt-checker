@@ -112,6 +112,16 @@ final class App {
             return upload(req)
         case ("GET", "/api/update"):
             return .json(updater.status(refresh: req.query["refresh"] == "1"))
+        case ("POST", "/api/tick"):
+            let obj = (try? JSONSerialization.jsonObject(with: req.body)) as? [String: Any]
+            guard let id = obj?["id"] as? String else { return .error("Bad request") }
+            let on = obj?["ticked"] as? Bool ?? true
+            store.change { db in
+                var t = Set(db.ticks ?? [])
+                if on { t.insert(id) } else { t.remove(id) }
+                db.ticks = Array(t).sorted()
+            }
+            return .json(["ok": true])
         case ("POST", "/api/update"):
             return updater.install()
         default: break

@@ -23,7 +23,10 @@ struct Receipt: Codable {
     var binned: Bool? ; var cash: Bool?; var link: String?; var note: String?
 }
 
-struct DB: Codable { var statements: [Statement] = []; var receipts: [Receipt] = [] }
+struct DB: Codable {
+    var statements: [Statement] = []; var receipts: [Receipt] = []
+    var ticks: [String]? = nil   // charges she has ticked off herself
+}
 
 final class Store {
     let dir: URL, photos: URL, dbURL: URL
@@ -659,16 +662,35 @@ func computeState(_ db: DB) -> [String: Any] {
         out.append(item)
     }
 
-    let receiptFor = Dictionary(uniqueKeysWithValues: matched.map { ($0.value.id, $0.key) })
+    let receiptFor = Dictionary(matched.map { ($0.value.id, $0.key) }, uniquingKeysWith: { a, _ in a })
+    let ticks = Set(db.ticks ?? [])
     let txList: [[String: Any]] = txs.reversed().map { t in
         var j = txJSON(t)
         j["receipt"] = receiptFor[t.id] ?? NSNull()
         j["flag"] = flagged[t.id] ?? NSNull()
+        j["ticked"] = ticks.contains(t.id)
         return j
     }
+
+    // Each statement as she sees it on paper: every charge, ticked off by a receipt or by her.
     let statements: [[String: Any]] = db.statements.map { s in
-        ["id": s.id, "bank": s.bank, "file": s.file, "count": s.transactions.count, "added": s.added,
-         "from": s.transactions.map { $0.date }.min() ?? "", "to": s.transactions.map { $0.date }.max() ?? ""]
+        var seen: [String: Int] = [:]
+        var items: [[String: Any]] = []
+        var done = 0, left = 0, leftAmount = 0.0
+        for t in s.transactions {
+            let key = String(format: "%@|%@|%.2f|%@", s.bank, t.date, t.amount, t.desc.lowercased())
+            let n = seen[key, default: 0]; seen[key] = n + 1
+            let id = "\(key)|\(n)"
+            let receipt = receiptFor[id], manual = ticks.contains(id)
+            if t.spend {
+                if receipt != nil || manual { done += 1 } else { left += 1; leftAmount += t.amount }
+            }
+            items.append(["id": id, "date": t.date, "desc": t.desc, "amount": t.amount, "spend": t.spend,
+                          "receipt": receipt ?? NSNull(), "flag": flagged[id] ?? NSNull(), "ticked": manual])
+        }
+        return ["id": s.id, "bank": s.bank, "file": s.file, "count": s.transactions.count, "added": s.added,
+                "from": s.transactions.map { $0.date }.min() ?? "", "to": s.transactions.map { $0.date }.max() ?? "",
+                "items": items, "done": done, "left": left, "leftAmount": round2(leftAmount)]
     }
     return ["receipts": out, "statements": statements, "transactions": txList,
             "coverage": coverage.mapValues { ["from": $0.0, "to": $0.1] }]

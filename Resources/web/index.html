@@ -105,6 +105,19 @@
   .bankhead b { font-weight: 500; font-size: 16px; }
   .files { color: var(--muted); font-size: 13px; padding: 8px 4px 0; }
   .files span { margin-right: 12px; }
+  .bar { height: 4px; background: rgba(28,28,28,.08); border-radius: 2px; overflow: hidden; }
+  .bar.big { height: 6px; margin: 0 0 16px; }
+  .bar i { display: block; height: 100%; background: var(--green); border-radius: 2px; transition: width .3s; }
+  .seg { display: inline-flex; background: rgba(28,28,28,.06); border-radius: 999px; padding: 3px; margin-bottom: 10px; }
+  .seg button { border: 0; background: none; border-radius: 999px; padding: 6px 14px; cursor: pointer; font-size: 14px; color: var(--muted); }
+  .seg button.on { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .tick { width: 26px; height: 26px; flex: none; border-radius: 50%; border: 1.5px solid rgba(28,28,28,.28); background: #fff;
+          cursor: pointer; font-size: 14px; line-height: 1; color: #fff; display: grid; place-items: center; padding: 0; }
+  .tick:hover { border-color: var(--ink); }
+  .tick.manual { background: var(--ink); border-color: var(--ink); }
+  .tick.receipt { background: var(--green); border-color: var(--green); }
+  .tick.flag { border-color: var(--orange); color: var(--orange); font-weight: 700; }
+  .tick.none { border: 0; background: none; cursor: default; }
   details.help { margin-top: 44px; color: var(--muted); font-size: 14px; }
   details.help summary { cursor: pointer; color: var(--ink); }
   details.help li { margin: 6px 0; }
@@ -168,7 +181,7 @@ const nice = d => d ? new Date(d + "T12:00").toLocaleDateString("en-GB", {day: "
 const short = d => d ? new Date(d + "T12:00").toLocaleDateString("en-GB", {day: "numeric", month: "short"}) : "";
 const monthOf = d => d ? new Date(d + "T12:00").toLocaleDateString("en-GB", {month: "long", year: "numeric"}) : "No date";
 
-let S = null, view = "check", open = null, picking = null, query = "", openBank = {};
+let S = null, view = "check", open = null, picking = null, query = "", openStmt = null, showAllItems = false, justTicked = new Set();
 
 const verified = r => r.status === "matched" || r.status === "cash";
 const needsLook = r => ["mismatch", "notfound", "unreadable"].includes(r.status);
@@ -182,7 +195,7 @@ function render() {
   $("#nav").innerHTML = [
     ["check", "To check", problems || check.length, problems > 0],
     ["library", "Library", lib.length, false],
-    ["statements", "Statements", S.statements.length, false],
+    ["statements", "Statements", S.statements.reduce((n, s) => n + s.left, 0) || "", S.statements.some(s => s.left)],
   ].map(([k, t, n, alert]) => `<a data-view="${k}" class="${view === k ? "on" : ""}">${t}
       <span class="n ${alert ? "alert" : ""}">${n || ""}</span></a>`).join("");
 
@@ -304,28 +317,54 @@ function renderLibrary(lib) {
 
 // ---------------------------------------------------------------- Statements
 function renderStatements() {
-  $("#h1").textContent = "Statements";
-  const banks = [...new Set(S.statements.map(s => s.bank))];
-  $("#sub").textContent = banks.length ? `${banks.join(", ")}. A tick means it has a receipt, ! means it doesn't match one.` : "Download a statement (PDF or CSV) from each card and drop it in above.";
-  let html = "";
-  if (!banks.length) html = `<div class="empty">No statements yet.</div>`;
-  for (const bank of banks) {
-    const files = S.statements.filter(s => s.bank === bank);
-    const cov = S.coverage[bank];
-    const txs = S.transactions.filter(t => t.bank === bank && t.spend);
-    const ticked = txs.filter(t => t.receipt).length;
-    const showAll = openBank[bank];
-    html += `<div class="bankhead"><b>${esc(bank)}</b><span class="meta">${cov ? `${nice(cov.from)} – ${nice(cov.to)}` : ""} · ${ticked} of ${txs.length} charges have a receipt</span></div>`;
-    html += `<div class="list">${(showAll ? txs : txs.slice(0, 12)).map(t => `
-      <div class="row" ${t.receipt || t.flag ? `data-goto="${t.receipt || t.flag}"` : ""} style="${t.receipt || t.flag ? "" : "cursor:default"}">
-        <span class="tag ${t.receipt ? "good" : t.flag ? "bad" : "plain"}" style="width:26px;text-align:center;padding:2px 0">${t.receipt ? "✓" : t.flag ? "!" : "·"}</span>
-        <div class="main-col"><div class="title" style="font-size:15px">${esc(t.desc) || "—"}</div><div class="meta">${nice(t.date)}</div></div>
-        <span class="amt">${money(t.amount)}</span>
-      </div>`).join("")}</div>`;
-    if (txs.length > 12) html += `<button class="textbtn" data-bank="${esc(bank)}">${showAll ? "Show fewer" : `Show all ${txs.length} charges`}</button>`;
-    html += `<div class="files">${files.map(f => `<span>${esc(f.file)} <button class="textbtn" data-rename="${f.id}" data-name="${esc(f.bank)}">rename</button><button class="textbtn" data-delstmt="${f.id}">remove</button></span>`).join("")}</div>`;
-  }
+  const list = [...S.statements].sort((a, b) => (b.to || "").localeCompare(a.to || ""));
+  const st = list.find(x => x.id === openStmt);
+  if (!st) return renderStatementList(list);
+
+  const spends = st.items.filter(t => t.spend);
+  const isDone = t => t.receipt || t.ticked;
+  $("#h1").textContent = `${st.bank} · ${short(st.from)} – ${nice(st.to)}`;
+  $("#sub").innerHTML = st.left
+    ? `${st.done} of ${spends.length} ticked off · <b style="color:var(--orange);font-weight:500">${st.left} left (${money(st.leftAmount)})</b>`
+    : `All ${spends.length} charges ticked off ✓`;
+  const shown = showAllItems ? st.items : st.items.filter(t => t.spend && (!isDone(t) || justTicked.has(t.id)));
+  let html = `<button class="textbtn" data-back="1" style="margin:-6px 0 10px -4px">← All statements</button>
+    <div class="bar big"><i style="width:${spends.length ? Math.round(100 * st.done / spends.length) : 100}%"></i></div>
+    <div class="seg"><button class="${showAllItems ? "" : "on"}" data-showall="0">Left to tick (${st.left})</button><button class="${showAllItems ? "on" : ""}" data-showall="1">All charges (${spends.length})</button></div>`;
+  if (!shown.length) html += `<div class="empty">${st.left ? "" : "Nothing left on this statement. Every charge is ticked off. 🎉"}</div>`;
+  html += `<div class="list">${shown.map(t => {
+    if (!t.spend) return `<div class="row" style="cursor:default;opacity:.55"><span class="tick none"></span>
+        <div class="main-col"><div class="title">${esc(t.desc)}</div><div class="meta">${nice(t.date)} · money in, nothing to tick</div></div>
+        <span class="amt">−${money(t.amount)}</span></div>`;
+    const go = t.receipt || t.flag;
+    const state = t.receipt ? "receipt" : t.ticked ? "manual" : t.flag ? "flag" : "";
+    const note = t.receipt ? "Matched to a receipt photo" : t.ticked ? "Ticked off by you" : t.flag ? "A receipt says a different amount. Tap to see." : "";
+    return `<div class="row" style="cursor:default">
+        <button class="tick ${state}" data-tick="${esc(t.id)}" data-on="${t.ticked ? 1 : 0}" ${t.receipt ? `data-goto="${t.receipt}"` : ""}
+          title="${t.receipt ? "Open the receipt" : t.ticked ? "Untick" : "Tick off"}">${t.receipt || t.ticked ? "✓" : t.flag ? "!" : ""}</button>
+        <div class="main-col" ${go ? `data-goto="${go}" style="cursor:pointer"` : ""}><div class="title">${esc(t.desc) || "—"}</div>
+          <div class="meta">${nice(t.date)}${note ? " · " + note : ""}</div></div>
+        <span class="amt">${money(t.amount)}</span></div>`;
+  }).join("")}</div>
+  <div class="files"><span>${esc(st.file)} <button class="textbtn" data-rename="${st.id}" data-name="${esc(st.bank)}">rename</button><button class="textbtn" data-delstmt="${st.id}">remove</button></span></div>`;
   $("#view").innerHTML = html;
+}
+
+function renderStatementList(list) {
+  $("#h1").textContent = "Statements";
+  const left = list.reduce((n, s) => n + s.left, 0);
+  $("#sub").textContent = !list.length ? "Download a statement (PDF or CSV) from each card and drop it in above."
+    : left ? `${left} charge${left === 1 ? "" : "s"} left to tick off. Open a statement to tick them.` : "Every charge on every statement is ticked off. ✓";
+  if (!list.length) { $("#view").innerHTML = `<div class="empty">No statements yet.</div>`; return; }
+  $("#view").innerHTML = `<div class="list">${list.map(s => {
+    const total = s.done + s.left, pct = total ? Math.round(100 * s.done / total) : 100;
+    return `<div class="row" data-stmt="${s.id}">
+      <div class="main-col"><div class="title">${esc(s.bank)}</div><div class="meta">${short(s.from)} – ${nice(s.to)} · ${esc(s.file)}</div>
+        <div class="bar" style="margin-top:8px;max-width:340px"><i style="width:${pct}%"></i></div></div>
+      <span class="meta" style="font-variant-numeric:tabular-nums">${s.done} of ${total}</span>
+      ${s.left ? `<span class="tag bad">${s.left} left</span>` : `<span class="tag good">All done ✓</span>`}
+    </div>`;
+  }).join("")}</div>`;
 }
 
 // ---------------------------------------------------------------- actions
@@ -337,7 +376,7 @@ async function update(id, changes) {
 document.addEventListener("click", async e => {
   const t = e.target;
   const v = t.closest("[data-view]");
-  if (v) { e.preventDefault(); view = v.dataset.view; open = picking = null; return render(); }
+  if (v) { e.preventDefault(); view = v.dataset.view; open = picking = null; openStmt = null; return render(); }
   if (t.dataset.zoom !== undefined) { $("#zoom img").src = t.src; $("#zoom").style.display = "flex"; return; }
   if (t.closest("#zoom")) { $("#zoom").style.display = "none"; return; }
   if (t.id === "choose") return $("#picker").click();
@@ -346,7 +385,17 @@ document.addEventListener("click", async e => {
   const go = t.closest("[data-goto]");
   if (go) { const r = S.receipts.find(x => x.id === go.dataset.goto); view = verified(r) ? "library" : "check"; open = r.id; query = ""; render();
             document.querySelector(`[data-open="${r.id}"]`)?.scrollIntoView({block: "center"}); return; }
-  if (t.dataset.bank) { openBank[t.dataset.bank] = !openBank[t.dataset.bank]; return render(); }
+  const tick = t.closest("[data-tick]");
+  if (tick && !tick.dataset.goto) {
+    const on = tick.dataset.on !== "1";
+    if (on) justTicked.add(tick.dataset.tick);
+    await fetch("/api/tick", {method: "POST", body: JSON.stringify({id: tick.dataset.tick, ticked: on})});
+    return refresh();
+  }
+  const stmt = t.closest("[data-stmt]");
+  if (stmt) { openStmt = stmt.dataset.stmt; showAllItems = false; justTicked = new Set(); window.scrollTo(0, 0); return render(); }
+  if (t.dataset.back) { openStmt = null; return render(); }
+  if (t.dataset.showall) { showAllItems = t.dataset.showall === "1"; justTicked = new Set(); return render(); }
   if (t.dataset.delstmt) {
     if (confirm("Remove this statement? You can drop it in again any time.")) { await fetch(`/api/statement/${t.dataset.delstmt}`, {method: "DELETE"}); refresh(); }
     return;
