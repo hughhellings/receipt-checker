@@ -5,6 +5,8 @@ import Foundation
 import Vision
 import ImageIO
 import UniformTypeIdentifiers
+import PDFKit
+import AppKit
 
 // MARK: - Storage
 
@@ -190,11 +192,21 @@ func parseCSV(_ text: String) -> [[String]] {
 
 struct ImportError: Error { let message: String }
 
+let BANKS: [(String, [String])] = [
+    ("Amex", ["american express", "amex", "americanexpress"]), ("First Direct", ["first direct", "firstdirect", "first_direct"]),
+    ("Nationwide", ["nationwide"]), ("Santander", ["santander"]), ("MBNA", ["mbna"]), ("Barclaycard", ["barclaycard"]),
+    ("Barclays", ["barclays"]), ("HSBC", ["hsbc"]), ("Lloyds", ["lloyds bank", "lloydsbank"]), ("Halifax", ["halifax"]),
+    ("NatWest", ["natwest"]), ("Monzo", ["monzo"]), ("Starling", ["starling"]), ("Capital One", ["capital one", "capitalone"]),
+    ("Tesco Bank", ["tesco bank"]), ("John Lewis Card", ["john lewis finance", "partnership card"]), ("Virgin Money", ["virgin money"]),
+    ("Co-op Bank", ["co-operative bank"]), ("TSB", ["tsb bank"]), ("M&S Bank", ["m&s bank"]),
+]
+
+/// The bank named most often in the file (statements mention other banks in passing, e.g. "Visa").
 func guessBank(_ filename: String, _ text: String) -> String? {
-    let low = (filename + " " + String(text.prefix(2000))).lowercased()
-    if low.contains("amex") || low.contains("american express") { return "Amex" }
-    if low.contains("nationwide") || low.contains("account name:") || low.contains("paid out") { return "Nationwide" }
-    if low.contains("first direct") || low.contains("firstdirect") || low.contains("first_direct") { return "First Direct" }
+    let low = (filename + " " + String(text.prefix(20000))).lowercased()
+    let best = BANKS.map { b in (b.0, b.1.reduce(0) { $0 + low.components(separatedBy: $1).count - 1 }) }.max { $0.1 < $1.1 }
+    if let b = best, b.1 > 0 { return b.0 }
+    if low.contains("account name:") || low.contains("paid out") { return "Nationwide" }
     return nil
 }
 
@@ -271,6 +283,115 @@ func parseStatement(filename: String, data: Data) throws -> (String, [Tx]) {
     return (bank, txs)
 }
 
+// MARK: - PDF statements
+
+/// One line of a statement page, left to right.
+func pdfRows(_ doc: PDFDocument) -> [[String]] {
+    var pages: [[String]] = []
+    for i in 0..<doc.pageCount {
+        guard let page = doc.page(at: i) else { continue }
+        var items: [(String, CGRect)] = []
+        if let sel = page.selection(for: page.bounds(for: .mediaBox)) {
+            for l in sel.selectionsByLine() {
+                let s = (l.string ?? "").trimmed
+                if !s.isEmpty { items.append((s, l.bounds(for: page))) }
+            }
+        }
+        if items.isEmpty {
+            // A scanned page with no text in it: read it the same way as a receipt photo.
+            let box = page.bounds(for: .mediaBox)
+            let img = page.thumbnail(of: NSSize(width: box.width * 2.5, height: box.height * 2.5), for: .mediaBox)
+            if let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil), let lines = try? recogniseImage(cg, .up) {
+                pages.append(lines.map { $0.text }); continue
+            }
+        }
+        items.sort { $0.1.midY > $1.1.midY }
+        var rows: [(y: CGFloat, items: [(String, CGRect)])] = []
+        for it in items {
+            if let last = rows.last, abs(last.y - it.1.midY) < 3 { rows[rows.count - 1].items.append(it) }
+            else { rows.append((it.1.midY, [it])) }
+        }
+        pages.append(rows.map { $0.items.sorted { $0.1.minX < $1.1.minX }.map { $0.0 }.joined(separator: " ").collapseSpaces() })
+    }
+    return pages
+}
+
+let MONTH_NAMES = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+// A date at the start of a row: "24 October", "29th Oct", "Oct 24", "24/10/2026", "24 Oct 2026". Card-ending digits may come first.
+let ROW_DMON = rx("^(\\d{1,2})(?:st|nd|rd|th)?[\\s\\-]+(\(MONTH_NAMES))\\.?(?![a-z])(?:[\\s\\-]+(20\\d{2})(?!\\d))?\\s*", .caseInsensitive)
+let ROW_MOND = rx("^(\(MONTH_NAMES))\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?!\\d)(?:,?\\s+(20\\d{2})(?!\\d))?\\s*", .caseInsensitive)
+let ROW_NUM = rx("^(\\d{1,2})[/\\-.](\\d{1,2})[/\\-.](20\\d{2}|\\d{2})(?!\\d)\\s*")
+let ROW_CARD = rx("^\\d{4}\\s+(?=\\d{1,2}(?:st|nd|rd|th)?[\\s/\\-.])")
+let ROW_AMOUNT = rx("(?:(CR|DR)\\s*)?(-)?£?\\s?(\\d{1,3}(?:,\\d{3})*\\.\\d{2})\\s*(CR|DR|\\+|-)?$", .caseInsensitive)
+
+/// Reads a date off the front of a row. Returns (month, day, year or nil, the rest of the row).
+func leadingDate(_ s: String) -> (Int, Int, Int?, String)? {
+    let ns = s as NSString
+    func take(_ re: NSRegularExpression) -> [String]? {
+        guard let m = re.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        var g = (0..<m.numberOfRanges).map { m.range(at: $0).location == NSNotFound ? "" : ns.substring(with: m.range(at: $0)) }
+        g.append(ns.substring(from: m.range.location + m.range.length))
+        return g
+    }
+    func month(_ name: String) -> Int? { MONTHS[String(name.lowercased().prefix(3))] }
+    if let g = take(ROW_DMON), let mo = month(g[2]), let d = Int(g[1]) { return (mo, d, Int(g[3]), g[4]) }
+    if let g = take(ROW_MOND), let mo = month(g[1]), let d = Int(g[2]) { return (mo, d, Int(g[3]), g[4]) }
+    if let g = take(ROW_NUM), let d = Int(g[1]), let mo = Int(g[2]), var y = Int(g[3]) { if y < 100 { y += 2000 }; return (mo, d, y, g[4]) }
+    return nil
+}
+
+let SKIP_ROWS = ["balance brought forward", "balance from previous", "previous balance", "new balance", "closing balance",
+                 "opening balance", "total of", "total new", "total spend", "minimum payment", "payment due", "credit limit",
+                 "available to spend", "statement date", "page "]
+
+func parsePDFStatement(filename: String, data: Data) throws -> (String, [Tx]) {
+    guard let doc = PDFDocument(data: data) else { throw ImportError(message: "That PDF couldn't be opened.") }
+    if doc.isLocked { throw ImportError(message: "That PDF is password protected. Please save an unlocked copy first.") }
+    let pages = pdfRows(doc)
+    let allText = pages.flatMap { $0 }.joined(separator: "\n")
+
+    // Rows usually leave the year off ("Oct 24"), so take it from the statement's own dates.
+    let today = Day.today()
+    let ref = datesIn(allText).map { $0.1 }.filter { $0 <= today }.max() ?? today
+    let refParts = ref.split(separator: "-").compactMap { Int($0) }
+
+    var txs: [Tx] = []
+    for rows in pages {
+        for (i, row) in rows.enumerated() {
+            let low = row.lowercased()
+            if SKIP_ROWS.contains(where: { low.contains($0) }) { continue }
+            var s = row
+            if let m = ROW_CARD.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) {
+                s = (s as NSString).substring(from: m.range.length)
+            }
+            guard let (mo, d, y0, rest0) = leadingDate(s) else { continue }
+            var rest = rest0
+            if let (_, _, _, after) = leadingDate(rest) { rest = after }   // a second "date entered" column
+
+            let ns = rest as NSString
+            guard let m = ROW_AMOUNT.firstMatch(in: rest, range: NSRange(location: 0, length: ns.length)) else { continue }
+            func grp(_ k: Int) -> String { m.range(at: k).location == NSNotFound ? "" : ns.substring(with: m.range(at: k)).uppercased() }
+            guard let amount = Double(grp(3).replacingOccurrences(of: ",", with: "")), amount > 0 else { continue }
+            var desc = ns.substring(to: m.range.location).trimmed
+            desc = desc.replacingOccurrences(of: "\\s+(GB|GBR|UK)$", with: "", options: [.regularExpression, .caseInsensitive])
+            if desc.isEmpty { continue }
+
+            let nextIsCR = i + 1 < rows.count && rows[i + 1].trimmed.uppercased() == "CR"
+            let credit = grp(1) == "CR" || grp(4) == "CR" || grp(4) == "+" || nextIsCR
+                || desc.lowercased().contains("payment received") || desc.lowercased().contains("thank you")
+
+            var year = y0 ?? (mo <= refParts[1] ? refParts[0] : refParts[0] - 1)
+            if y0 == nil, let iso = Day.make(year, mo, d), Day.diff(today, iso) > 1 { year -= 1 }
+            guard let iso = Day.make(year, mo, d) else { continue }
+            txs.append(Tx(date: iso, desc: desc.collapseSpaces(), amount: round2(amount), spend: !credit))
+        }
+    }
+    if txs.isEmpty {
+        throw ImportError(message: "I couldn't find any transactions in that PDF. If it's a summary page, try the full statement, or download a CSV instead.")
+    }
+    return (guessBank(filename, allText) ?? "Card", txs)
+}
+
 struct FullTx { let id: String; let bank: String; let date: String; let desc: String; let amount: Double; let spend: Bool }
 
 /// Merge every statement. Overlapping downloads from the same bank aren't double counted,
@@ -316,6 +437,10 @@ func recognise(_ url: URL) throws -> [OCRLine] {
     if let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
        let raw = props[kCGImagePropertyOrientation] as? UInt32, let o = CGImagePropertyOrientation(rawValue: raw) { orientation = o }
 
+    return try recogniseImage(image, orientation)
+}
+
+func recogniseImage(_ image: CGImage, _ orientation: CGImagePropertyOrientation) throws -> [OCRLine] {
     let req = VNRecognizeTextRequest()
     req.recognitionLevel = .accurate
     req.usesLanguageCorrection = true
@@ -580,7 +705,8 @@ func addReceipt(_ store: Store, filename: String, data: Data) throws -> String {
 }
 
 func addStatement(_ store: Store, filename: String, data: Data) throws -> (String, Int) {
-    let (bank, txs) = try parseStatement(filename: filename, data: data)
+    let isPDF = data.prefix(5) == Data("%PDF-".utf8) || filename.lowercased().hasSuffix(".pdf")
+    let (bank, txs) = isPDF ? try parsePDFStatement(filename: filename, data: data) : try parseStatement(filename: filename, data: data)
     let st = Statement(id: newID(), bank: bank, file: filename, added: nowStamp(), transactions: txs)
     store.change { $0.statements.append(st) }
     return (bank, txs.count)

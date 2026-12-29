@@ -141,9 +141,9 @@
 
   <div id="drop">
     <div><div class="t">Drop receipt photos or bank statements here</div>
-      <div class="s">Photos (JPG, HEIC, PNG) or statement downloads (CSV). Lots at once is fine.</div></div>
+      <div class="s">Receipt photos, and statements as PDF or CSV. Lots at once is fine.</div></div>
     <button class="pill" id="choose">Choose files</button>
-    <input type="file" id="picker" multiple accept="image/*,.heic,.csv" hidden>
+    <input type="file" id="picker" multiple accept="image/*,.heic,.csv,.pdf" hidden>
   </div>
   <div id="progress"></div>
 
@@ -152,9 +152,8 @@
   <details class="help">
     <summary>How to download bank statements</summary>
     <ul>
-      <li><b>Amex:</b> sign in at americanexpress.com/uk → Statements &amp; Activity → Download → CSV.</li>
-      <li><b>First Direct:</b> sign in to online banking → open the account → Download transactions → CSV.</li>
-      <li><b>Nationwide:</b> sign in to Internet Bank → open the account → Download transactions → CSV.</li>
+      <li>Sign in to online banking (or the card's website) and download your monthly <b>statement PDF</b>. A CSV download works too.</li>
+      <li>Amex, Santander, MBNA, First Direct, Nationwide and most UK banks and cards are fine.</li>
       <li>Drag the file in above. Overlapping dates are fine, as nothing is counted twice.</li>
     </ul>
   </details>
@@ -198,7 +197,7 @@ function renderCheck(list, problems) {
   const look = list.filter(r => r.status !== "waiting");
   if (!S.receipts.length) {
     $("#h1").textContent = "Let's check some receipts.";
-    $("#sub").textContent = S.statements.length ? "Drop in photos of your receipts." : "Start by dropping in a bank statement, then photos of your receipts.";
+    $("#sub").textContent = S.statements.length ? "Drop in photos of your receipts." : "Start by dropping in your card statements, then photos of your receipts.";
   } else if (problems) {
     $("#h1").textContent = problems === 1 ? "1 receipt needs a look." : `${problems} receipts need a look.`;
     $("#sub").textContent = "Everything else matched and is in the Library.";
@@ -307,7 +306,7 @@ function renderLibrary(lib) {
 function renderStatements() {
   $("#h1").textContent = "Statements";
   const banks = [...new Set(S.statements.map(s => s.bank))];
-  $("#sub").textContent = banks.length ? `${banks.join(", ")}. A tick means it has a receipt, ! means it doesn't match one.` : "Download a CSV statement from each bank and drop it in above.";
+  $("#sub").textContent = banks.length ? `${banks.join(", ")}. A tick means it has a receipt, ! means it doesn't match one.` : "Download a statement (PDF or CSV) from each card and drop it in above.";
   let html = "";
   if (!banks.length) html = `<div class="empty">No statements yet.</div>`;
   for (const bank of banks) {

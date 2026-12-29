@@ -152,15 +152,12 @@ final class App {
         let name = ((req.query["name"] ?? "file") as NSString).lastPathComponent
         let ext = (name as NSString).pathExtension.lowercased()
         do {
-            if ext == "csv" || ext == "txt" {
+            if ext == "csv" || ext == "txt" || ext == "pdf" {
                 let (bank, count) = try addStatement(store, filename: name, data: req.body)
                 return .json(["kind": "statement", "bank": bank, "count": count])
             }
             if IMAGE_EXT.contains(ext) {
                 return .json(["kind": "receipt", "id": try addReceipt(store, filename: name, data: req.body)])
-            }
-            if ext == "pdf" {
-                return .error("\(name): PDFs aren't supported yet. Please download the statement as a CSV, or take a photo of the receipt.")
             }
             return .error("\(name) isn't a photo or a CSV statement.")
         } catch let e as ImportError {

@@ -2,7 +2,7 @@
 
 A simple Mac app that checks your receipts against your bank statements, so you know the paper is safe to throw away.
 
-1. Download your statements as CSV files from online banking (Amex, First Direct, Nationwide, or most other UK banks).
+1. Download your monthly statements (PDF or CSV) from online banking. Amex, Santander, MBNA, First Direct, Nationwide and most other UK banks and cards work.
 2. Take photos of your receipts.
 3. Drag the statements and photos into the app.
 
